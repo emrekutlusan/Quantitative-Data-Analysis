@@ -1,0 +1,405 @@
+---
+title: "CS5801 Coursework SUBMISSION Template Proforma"
+author: "2205033"
+date: "`r format(Sys.time(), '%d %B, %Y')`"
+output:
+  pdf_document: default
+version: 1
+---
+
+# 0. Instructions 
+*1. Remove the (italicised) guidance text but keep the section headings.*  
+
+
+```{r}
+# Add code here to load all the required libraries with `library()`.  
+# Do not include any `install.package()` for any required packages in this rmd file.
+library(ggplot2)
+library(corrplot)
+library(MASS)
+library(car)
+library(lmtest)
+library(pROC)
+
+```
+
+
+# 1. Organise and clean the data
+
+## 1.1 Subset the data into the specific dataset allocated
+```{r}
+# Only change the value for SID 
+# Assign your student id into the variable SID, for example:
+SID <- 2205033                 # This is an example, replace 2101234 with your actual ID
+SIDoffset <- (SID %% 50) + 1    # Your SID mod 50 + 1
+
+load("carbon-footprint.Rda")
+# Now subset the survey data set
+# Pick every 50th observation starting from your offset
+# Put into your data frame named mydf (you can rename it)
+mydf <- df[seq(from=SIDoffset,to=nrow(df),by=50),]
+```
+
+
+## 1.2 Data quality plan
+
+###Step 1
+I used sapply() to get an initial knowledge of all variables and their basic properties.
+
+###Step 2
+I checked the types of data by using the str() function to see whether they are numerical or categorical.
+
+###Step 3
+To check the missing values, I used the is.na() function and colSums() to calculate the total missing count in each column. For a better view, I created a dataframe including both count and percentage values of the total missing.
+
+###Step 4
+To check out of range values, I compared the values with the expected ranges taken from the Metadata. Then used the sum() function to view the sum of out of range values. For a better visualization I used boxplots.
+
+###Step 5
+I used the table() function to view categorical variables. Then to check consistency, i used table() and logical operators to check if recycles_regularly (0,1) matches with recycle_regularly_question (yes/no). 
+
+###Step 6
+Lastly I used duplicated() function to check whether there are any duplicated values.
+
+These steps ensure the data does not have issues of validity, accuracy, completeness, consistency, and traceability.These issues were also mentioned in CS5702 Modern Data Book.
+
+## 1.3 Data quality findings
+
+
+### Issue 1: Missing Data In Income Variable
+The first issue I observed was that there were missing values in the dataset. This was first observed raw by using View() function. I used is.na() to check if there are any N/A values in the dataset, and then colSums() to view the exact number of the missing values in mydf.
+```{r}
+missing_counts <- colSums(is.na(mydf))
+print(missing_counts)
+```
+
+
+### Issue 2: Inconsistent Categorical Values in Home Type
+The second issue I observed on data quality checks was that some categorical variables under home_type were inconsistent. I used table function to view each categorical variables. Under home_type, I noticed due to some typos, same variables are considered as two different variables such as "Detached" and "detached".
+```{r}
+table(mydf$home_type, useNA = "always")
+```
+
+
+### Issue 3: Out-of-range energy consumption values
+The third issue I observed was that energy consumption has values exceeding the 1000-9000 range given by the metadata. I used the summary function to see the minimum and maximum values of the numeric variables using the array that I have already created. For a better proof of my observation I have used the sum function to get the total count of the out of range values.
+```{r}
+numeric_vars <- c("household_size", "annual_energy_consumption", "carbon_footprint", "environmental_concern_score", "income", "number_adults")
+summary(mydf[, numeric_vars])
+out_of_range_energy <- sum(mydf$annual_energy_consumption < 1000 | mydf$annual_energy_consumption > 9000, na.rm = TRUE)
+cat("Values out of range:", out_of_range_energy, "\n")
+```
+
+
+ 
+## 1.4 Data cleaning  
+ 
+### Addressing Issue 1
+Firstly, I used median imputation method for the missing income variables. I calculated the median of all non-missing income values and replace the missing 22 values with this median value. With this, all 240 rows have income values.
+```{r}
+median_income <- median(mydf$income, na.rm = TRUE)
+
+#Applying imputation
+mydf$income[is.na(mydf$income)] <- median_income
+
+#Verify
+cat("Missing after imputation:", sum(is.na(mydf$income)), "\n\n")
+
+#After imputation - visualize
+hist(mydf$income, main = "Income Distribution - After Imputation",
+     xlab = "Income", col = "lightgreen", breaks = 20)
+```
+
+
+### Addressing Issue 2
+Secondly, home_type should have 4 categories but due to spelling/capitalization mistakes there are 8. I fixed the spelling mistakes(e.g. Terrrace to Terraced), with this the data wouldn't be split unnecessarily.
+```{r}
+mydf$home_type <- as.character(mydf$home_type)
+mydf$home_type[mydf$home_type == "detatched"] <- "Detached"
+mydf$home_type[mydf$home_type == "flat"] <- "Flat"
+mydf$home_type[mydf$home_type == "semi-detached"] <- "Semi-detached"
+mydf$home_type[mydf$home_type == "Terrrace"] <- "Terraced"
+
+# Check the correction
+cat("Corrected home_type categories:\n")
+print(table(mydf$home_type))
+```
+
+
+### Addressing Issue 3
+Lastly, I used capping method to get rid of the out-of-range values in annual_energy_consumption, by capping the values higher than maximum to the maximum and the values lower than minimum to the minimum. This maintains the variance and relationship between energy consumption and carbon footprint.
+```{r}
+#Apply capping
+mydf$annual_energy_consumption[mydf$annual_energy_consumption < 1000] <- 1000
+mydf$annual_energy_consumption[mydf$annual_energy_consumption > 9000] <- 9000
+
+# Visualization before cleaning
+hist(mydf$annual_energy_consumption,
+     main = "Energy Consumption - Before Cleaning",
+     xlab = "Annual Energy Consumption(kWh)",
+     col = "lightblue", breaks = 20,
+     xlim = c(-1000, 10000))
+abline(v = c(1000,9000), col = "red", lwd=2, lty=2)
+
+# Visualization after capping
+hist(mydf$annual_energy_consumption,
+     main = "Energy Consumption - After Capping",
+     xlab = "Annual Energy Consumption (kWh)",
+     col = "lightgreen", breaks = 20,
+     xlim = c(0,10000))
+abline(v = c(1000-9000))
+```
+
+# 2. Exploratory Data Analysis (EDA)
+
+## 2.1 EDA Approach
+
+###Step 0
+Before starting EDA, I converted the categorical variables to factor to ensure R treats them correctly in statistical analyses.
+
+###Step 1
+To explore the data, I first examined each variable individually, then investigated relationships between explanatory variables and the two dependent variables: carbon_footprint and recycles_regularly. 
+
+#### Step 2:
+To explore numerical variables (carbon_footprint, annual_energy_consumption, household_size, income, environmental_concern_score), I used histograms to examine distributions, and correlation matrices to identify relationships. For categorical variables (diet_type, home_type, uses_public_transport, recycles_regularly), I used frequency tables and box plots.
+
+#### Step 3:
+To find relationships between numerical variables and recycles_regularly, I used boxplots to visualize distributions across groups and t-tests to assess statistical significance. For categorical variables and recycles_regularly, I used cross-tabulations and chi-squared tests to examine associations.
+
+#### Step 4:
+To find relationships between numerical variables and carbon_footprint, I used scatterplots with regression lines. For categorical variables and carbon_footprint, I used boxplots and ANOVA tests.
+
+```{r}
+#convert to factor
+str(mydf)
+ #categoricals to factors
+mydf$recycles_regularly <- factor(mydf$recycles_regularly,
+                                  levels = c(0,1),
+                                  labels = c("No", "Yes"))
+
+mydf$uses_public_transport <- factor(mydf$uses_public_transport)
+                                     
+
+mydf$diet_type <- factor(mydf$diet_type)
+mydf$home_type <- factor(mydf$home_type)
+
+mydf$recycles_regularly_question <- factor(mydf$recycles_regularly_question)
+
+str(mydf)
+```
+
+
+
+### Element 1
+The correlation matrix confirms strong positive relationships between carbon_footprint and key numeric predictors. Annual_energy_consumption shows the strongest correlation (r=0.70), indicating it is the most significant factor for modeling carbon footprint. Income (r=0.45) and household_size (r=0.45) show moderate correlations. Importantly, environmental_concern_score shows very low correlation (r=0.05), suggesting attitudes don't predict actual consumption. Number_adults correlates highly with household_size (r=0.99), indicating redundancy. This analysis guides variable selection by identifying primary predictors and variables to exclude.
+```{r}
+cor_matrix <- cor(mydf[numeric_vars], use = "complete.obs")
+
+# Visualize
+corrplot(cor_matrix, method = "color", type = "upper",
+         addCoef.col = "black", number.cex = 0.7,
+         tl.col = "black", tl.srt = 45,
+         title = "Correlation Matrix", mar = c(0,0,2,0))
+```
+
+
+
+
+### Element 2
+This scatterplot shows a strong positive linear relationship between annual_energy_consumption and carbon_footprint. The tight clustering around the regression line indicates energy consumption is highly predictive. The relationship appears linear with no obvious curvature or heteroscedasticity. This is informative because it validates annual_energy_consumption as the dominant predictor for the carbon_footprint model and confirms the linearity assumption required for linear regression, justifying the modeling approach chosen in Section 3.
+```{r}
+p1 <- ggplot(data = mydf, aes(x=annual_energy_consumption, y=carbon_footprint)) +
+      geom_point(shape = 1, size = 2) +
+      scale_colour_gradient(low = "blue", high = "red") +
+      stat_smooth(method="lm", se=TRUE) +    
+      ggtitle("Annual Energy Consumption vs Carbon Footprint") +
+      xlab("Annual Energy consumption") + 
+      ylab("Carbon Footprint")
+p1
+```
+
+### Element 3
+The boxplot of environmental concern score vs recycling behaviour shows that people who recycle regularly have substantially higher concern scores. The t-test confirms this difference is highly significant (p-value < 2.2e-16). This indicates environmental_concern_score is a strong predictor for recycling behaviour.
+```{r}
+#boxplot
+ggplot(mydf, aes(x = recycles_regularly,
+                 y = environmental_concern_score)) +
+  geom_boxplot(fill = c("coral", "lightgreen")) +
+  labs(
+    title = "Environmental Concern Score by Recycling Behaviour",
+    x = "Recycles Regularly",
+    y = "Environmental Concern Score"
+  ) +
+  scale_x_discrete(labels = c("No", "Yes")) + theme_minimal()
+
+#t-test
+t.test(environmental_concern_score ~ recycles_regularly, data = mydf)
+```
+
+
+# 3. Modelling
+
+## 3.1 Explain your analysis
+
+
+###Aim and Methods
+The aim is to model carbon_footprint, a continuous dependent variable, using multiple linear regression. This method is appropriate as the EDA revealed strong linear relationships between carbon_footprint and numeric predictors, especially annual_energy_consumption(Element 2). The scatterplot showed tight clustering around the regression line with no evidence of non-linearity, and the outcome variable demonstrated approximately normal distribution without requiring transformation. All variables were included initially as data cleaning issues are solved.The categorical variables were converted to factors to prevent any inappropriate statistical operation.
+
+### Model Selection
+I used backward elimination with stepAIC() to refine the model, which iteratively removes non-significant variables while balancing model fit against complexity. The initial maximal model included annual_energy_consumption, household_size, income, and three categorical variables (diet_type, home_type, uses_public_transport). Backward elimination systematically removed all three categorical variables, which had shown no significant associations in the EDA, resulting in a model with three numeric predictors.Then I tested the interaction between annual_energy_consumption and household_size, which proved highly significant (p<2.2e-16) and improved model fit (adjusted R^2: 0.7436 vs 0.7318), making it the final proposed model.
+
+### EDA Incorporation
+The EDA findings directly guided variable selection. Element 1 (correlation matrix) identified annual_energy_consumption as the strongest predictor (r=0.70), followed by income (r=0.45) and household_size (r=0.45). Number_adults was excluded due to high collinearity with household_size (r=0.99), despite showing moderate correlation with carbon_footprint(r=0.47). Including both would create multicollinearity issues without adding explanatory value. Environmental_concern_score was excluded due to very low correlation (r=0.05). The backward elimination process confirmed these exploratory insights by removing categorical variables that failed to improve model fit, demonstrating consistency between univariate patterns and multivariate modeling.
+
+###Addressing the Weaknesses
+Diagnostic plots revealed heteroscedasticity, with variance increasing at higher fitted values. The Breusch-Pagan test confirmed significant heteroscedasticity (p<0.001). While this violates the constant variance assumption, the model remains useful for interpretation, though prediction intervals and hypothesis tests should be interpreted cautiously. Robust standard errors could be applied if formal inference is required. VIF values for main effects remained acceptable (energy: 4.56, household: 22.36, income: 1.00). The high VIF for household_size and the interaction term (33.58) is expected when including interaction terms, as they are mathematically related to their component variables. This does not indicate problematic multicollinearity. The Q-Q plot indicated residuals were approximately normally distributed. One observation showed Cook's distance above 0.5 but was retained as it represented a legitimate extreme value.
+
+#### Alternative Approaches
+Log transformation was considered for heteroscedasticity but deemed unnecessary as linear relationships were well-captured and the model's purpose is understanding relationships rather than prediction. Diagnostics confirmed model adequacy.
+
+
+## 3.2 Provide a model for carbon_footprint.
+
+### Initial Model
+The initial model is a linear regression with annual_energy_consumption as explanatory variable. The explanatory variable was selected since it is the highest correlating(r= 0.70, Element 1) variable with carbon_footprint.
+```{r}
+model1 <- lm(carbon_footprint ~ annual_energy_consumption, data = mydf)
+summary(model1)
+```
+
+
+### Proposed model
+The proposed model is a multiple linear regression with annual_energy_consumption, household_size, income, and their interaction term (energy × household_size) as explanatory variables. This model explains 74.4% of variance in carbon_footprint (adjusted R^2=0.7436). The significant interaction (-0.155, p<0.001) reveals that energy consumption's effect on carbon footprint decreases as household size increases.
+```{r}
+model6 <- lm(carbon_footprint ~ annual_energy_consumption * household_size + income, data = mydf)
+
+summary(model6)
+```
+
+### Proposed model diagnostics
+- Breusch-Pagan test confirms heteroscedasticity (p<0.001), though estimates remain unbiased.
+- VIF values acceptable; high interaction VIFs expected.
+- Q-Q plot shows approximately normal residuals.
+- One Cook's distance >0.5 kept as legitimate.
+- Model suitable for interpretation.
+```{r}
+# Final model diagnostics
+
+#diagnostic plots
+plot(model6)
+
+#tests
+cat("Breusch-Pagan for heteroscedasticity:",
+    print(bptest(model6)$p.value), "\n")
+
+cat("\nVIF values:\n")
+print(vif(model6))
+
+cat("\nVIF for predictors (ignoring interaction):\n")
+vif_predictors <- vif(model6, type = "predictor")
+print(round(vif_predictors$GVIF),2)
+
+cat("\nInfluential observations:\n")
+cooksd <- cooks.distance(model6)
+cat("Cook's D > 0.5", sum(cooksd > 0.5), "\n")
+```
+
+### Proposed model intepretation
+
+```{r}
+#Already covered in the "proposed model" section(3.2) and "addressing the weaknesses"(3.1) above
+```
+
+
+# 4. Model the likelihood of being a household that regularly recycles.
+
+###Aim and Methods
+The dependent variable(recycles_regularly) is binary. To model the relationship between the target variable and the explanatory variables, logistic regression will be used.
+
+###Explanatory Variables and EDA Justification
+Based on EDA, environmental_concern_score was the primary predictor showing clear separation between recyclers and non-recyclers. Uses_public_transport and income showed significant associations. Home_type and household_size were included to test housing and compositional effects. Annual_energy_consumption and diet_type showed no associations (p>0.68) but were tested to confirm they add no value. Interestingly, uses_public_transport was removed during model selection despite strong univariate association, likely due to confounding with home_type (urban residents more likely to use transport and live in flats).
+
+###Model Selection
+I built a full model with all predictors, then applied backward elimination using stepAIC(). This systematically removes non-significant variables while maintaining predictive performance. Backward elimination removed diet_type, annual_energy_consumption, and uses_public_transport, retaining environmental_concern_score, income, household_size, and home_type. Models were evaluated using AIC, classification accuracy, and AUC. Diagnostics confirmed VIF values below 3 (no multicollinearity) and no influential cases detected. The model achieved excellent performance: AUC=0.96 and 90% accuracy. 
+
+###Addressing the Weaknesses
+One limitation is reliance on self-reported attitudes(e.g. environmental_concern_score). However, strong performance suggests attitudes genuinely predict behavior(recycles_regularly).
+
+
+### Proposed Model
+The proposed model is logistic regression with environmental_concern_score, income, household_size, and home_type as explanatory variables. This model was selected after step function removed least significant variables(diet_type and annual_energy_consumption). uses_public_transport is also removed due to multicollinearity despite its high significance(p<0.001) showed in EDA
+```{r}
+#full model
+logit4 <- glm(recycles_regularly ~ environmental_concern_score + 
+              uses_public_transport + income + household_size +
+              annual_energy_consumption + diet_type + home_type,
+              data = mydf, family = binomial)
+#proposed model
+logit5 <- stepAIC(logit4, direction = "backward", trace = TRUE)
+
+summary(logit5)
+```
+
+### Model intepretation
+```{r}
+# VIF
+cat("VIF values:\n")
+print(round(vif(logit5), 2))
+
+# Influential observations
+cooksd <- cooks.distance(logit5)
+cat("\nCook's D > 1:", sum(cooksd > 1, na.rm = TRUE), "\n")
+
+# Odds ratios and confidence intervals
+cat("\n\n=== Odds Ratios ===\n")
+odds_ratios <- exp(coef(logit5))
+print(round(odds_ratios, 3))
+
+cat("\n95% Confidence Intervals for Odds Ratios:\n")
+print(round(exp(confint(logit5)), 3))
+
+#final metrics
+cat("\nFinal Model Metrics:\n")
+cat("AIC:", round(AIC(logit5), 2), "\n")
+pred5 <- predict(logit5, type = "response")
+roc5 <- roc(mydf$recycles_regularly, pred5, quiet = TRUE)
+cat("AUC:", round(auc(roc5), 3), "\n")
+
+# Confusion matrix
+pred_class <- ifelse(pred5 > 0.5, 1, 0)
+conf_mat <- table(Predicted = pred_class, Actual = mydf$recycles_regularly)
+print(conf_mat)
+
+accuracy <- sum(diag(conf_mat)) / sum(conf_mat)
+cat("Accuracy:", round(accuracy * 100, 1), "%\n\n")
+
+# ROC curve
+pred5 <- predict(logit5, type = "response")
+roc5 <- roc(mydf$recycles_regularly, pred5, quiet = TRUE)
+plot(roc5, main = "ROC Curve - Final Model", col = "blue", lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "gray")
+legend("bottomright", legend = paste("AUC =", round(auc(roc5), 3)),
+       col = "blue", lwd = 2)
+```
+
+By looking the coefficients and other diagnostics, it can be said that:
+
+- Higher environmental concern score strongly increases the probability of recycling regularly, with each 1-point increase substantially raising recycling likelihood.
+
+- Higher income increases the probability of recycling, indicating that wealthier households are more likely to recycle.
+
+- Larger household size slightly decreases the probability of recycling, though this effect is marginal.
+
+- Households living in Flats, Semi-detached, and Terraced homes have substantially higher probability of recycling compared to Detached homes, likely reflecting better access to recycling infrastructure in urban areas.
+
+Overall, households that recycle regularly tend to have higher environmental concern scores, higher income, and live in urban housing types (Flats or Terraced homes) rather than Detached homes. This suggests recycling behavior is primarily driven by environmental attitudes and access to urban recycling infrastructure rather than consumption patterns or lifestyle factors.
+
+# References  
+- Shepperd, M. (2025) CS5702 Lecture 5: Data Quality, Cleaning and Imputation. Department of Computer Science, Brunel University London.
+- Sassoon, I. (2025) CS5701 Lecture 8: Logistic Regression.Department of Computer Science, Brunel University London.
+- Sassoon, I. (2025) CS5701 Lecture 7: Multiple Regression.Department of Computer Science, Brunel University London.
+- Nezhad, F. (2025) CS5702 Lecture 4: Exploratory Data Analysis and Visualisation, Department of Computer Science, Brunel University London.
+- Mount, J. and Zumel, N., 2019. Practical data science with R. simon and schuster.
+- Shepperd, M. (2024) CS5702 Modern Data Book
+
+   

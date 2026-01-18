@@ -1,0 +1,847 @@
+---
+title: "CS5801 Coursework Supporting analysis Template Proforma"
+author: "2205033"
+date: "`r format(Sys.time(), '%d %B, %Y')`"
+output:
+  pdf_document: default
+version: 1
+---
+
+# 0. Instructions
+
+*This markdown is to be submitted in support of the one that will be used for marking. This may be used to confirm that the results presented in the submission are justified and that the claims made are evidenced.*
+
+*1. Keep the section headings.*
+
+*2. Add as many chunks of R code as required.*
+
+*3. Write your report using RMarkdown. For guidance see a [helpful blog](https://www.dataquest.io/blog/r-markdown-guide-cheatsheet/#tve-jump-17333da0719) or use the R Markdown cheatsheet which can be accessed from within RStudio by selecting `Help > Cheatsheets > R Markdown Cheat Sheet`.*
+
+*4. This markdown document needs to run end to end without errors*
+
+```{r}
+# Add code here to load all the required libraries with `library()`.  
+# Do not include any `install.package()` for any required packages in this rmd file.
+library(ggplot2)
+library(corrplot)
+library(MASS)
+library(car)
+library(lmtest)
+library(pROC)
+```
+
+# 1. Organise and clean the data
+
+## 1.1 Subset the data into the specific dataset allocated
+
+*A description of the data set provided, its contents and which subset you should select is documented in the assessment brief at CS5801-Assessment Brief Template 2025-26.pdf*
+
+*Use R code to correctly select the subset of data allocated. (5 marks)*
+
+```{r}
+# Only change the value for SID 
+# Assign your student id into the variable SID, for example:
+SID <- 2205033                 # This is an example, replace 2101234 with your actual ID
+SIDoffset <- (SID %% 50) + 1    # Your SID mod 50 + 1
+
+load("carbon-footprint.Rda")
+# Now subset the survey data set
+# Pick every 50th observation starting from your offset
+# Put into your data frame named mydf (you can rename it)
+mydf <- df[seq(from=SIDoffset,to=nrow(df),by=50),]
+#View(mydf)
+rownames(mydf) <- NULL
+
+# Data dimensions and structure check
+cat("Original dataset rows:", nrow(df), "\n")
+cat("Subset rows:", nrow(mydf), "\n")
+
+str(mydf)
+head(mydf)
+```
+
+## 1.2 Data quality plan
+
+*Use this section to add any code and explanations related to your data quality plan and execution*
+
+```{r}
+# 1. Structure check
+cat("=== DATA STRUCTURE ===\n")
+str(mydf)
+sapply(mydf, class)
+```
+
+```{r}
+# 2. Missing values - NA count per column
+cat("\n=== MISSING VALUES ===\n")
+missing_counts <- colSums(is.na(mydf))
+print(missing_counts)
+
+#missing %
+missing_percent <- round(colSums(is.na(mydf)) / nrow(mydf) * 100, 2)
+data.frame(Variable = names(mydf),
+           Missing_Count = missing_counts,
+           Missing_Percent = missing_percent)
+
+```
+
+
+
+```{r}
+# 3. Value Ranges
+cat("\n=== VALUE RANGES ===\n")
+numeric_vars <- c("household_size", "annual_energy_consumption", "carbon_footprint", "environmental_concern_score", "income", "number_adults")
+
+summary(mydf[, numeric_vars])
+
+#Household_size range check(1-8)
+cat("\nHousehold size range check (expected: 1-8)\n")
+out_of_range_household <- sum(mydf$household_size < 1 | mydf$household_size > 8, na.rm = TRUE)
+cat("Values out of range:", out_of_range_household, "\n")
+
+
+# Is annual_energy_consumption within expected ranges(1000-9000)
+cat("\nEnergy consumption range check (expected: 1000-9000):\n")
+out_of_range_energy <- sum(mydf$annual_energy_consumption < 1000 | mydf$annual_energy_consumption > 9000, na.rm = TRUE)
+cat("Values out of range:", out_of_range_energy, "\n")
+
+#Carbon footprint range check(2000-15000)
+cat("\nCarbon footprint range check ( expected: 2000-15000:\n")
+out_of_range_carbon <- sum(mydf$carbon_footprint < 2000 | mydf$carbon_footprint > 15000, na.rm = TRUE)
+cat("Values out of range: ", out_of_range_carbon, "\n")
+
+#Environmental concern score range check(1-10)
+cat("\nEnvironmental concern score range check (expected: 1-10):\n")
+out_of_range_concern <- sum(mydf$environmental_concern_score < 1 | mydf$environmental_concern_score > 10, na.rm = TRUE)
+cat("Values out of range: ", out_of_range_concern, "\n")
+sum
+#income(0-80000)
+cat("\nIncome range check:\n")
+out_of_range_income <- sum(mydf$income < 0 | mydf$income > 80000, na.rm = TRUE)
+cat("Values out of range: ", out_of_range_income, "\n")
+
+#number_adults(0-8)
+cat("\nNumber od adults range check:\n")
+out_of_range_adults <- sum(mydf$number_adults < 0 | mydf$number_adults > 8, na.rm = TRUE)
+cat("Values out of range: ", out_of_range_adults, "\n")
+```
+
+```{r}
+# 4. Categorical Levels - Unique values and frequencies
+#categorical variables
+cat("\n=== CATEGORICAL VARIABLES ===\n")
+table(mydf$recycles_regularly, useNA = "always")
+table(mydf$uses_public_transport, useNA = "always")
+table(mydf$diet_type, useNA = "always")
+table(mydf$home_type, useNA = "always")
+table(mydf$recycles_regularly_question, useNA = "always")
+```
+
+```{r}
+# 5. Outliers boxplot 
+
+#visual inspection
+#par(mfrow = c(2, 3))
+for(var in numeric_vars) {
+  boxplot(mydf[[var]], main = var, col = "lightblue")
+} 
+#par(mfrow = c(1, 1))
+
+
+```
+
+```{r}
+# 6. Consistency checks
+
+#Does recycles_regularly (0,1) matches with recycle_regularly_question (yes/no)
+#recycle variables cross-check
+table(mydf$recycles_regularly, mydf$recycles_regularly_question, useNA = "always")
+mismatches <- sum(
+  (mydf$recycles_regularly == 0 & mydf$recycles_regularly_question == "Yes") | 
+    (mydf$recycles_regularly == 1 & mydf$recycles_regularly_question == "No"), na.rm = TRUE
+)
+cat("Mismatches:", mismatches, "\n")
+
+# Are household_size and number_adults logical
+illogical_case <- sum((mydf$number_adults > mydf$household_size), na.rm = TRUE)
+cat("Cases where number_adults > household_size:", illogical_case, "\n")
+
+if(illogical_case > 0){
+  print(mydf[which(mydf$number_adults > mydf$household_size), c("household_size", "number_adults")])
+}
+
+
+```
+
+```{r}
+# 7. Duplicated Rows
+cat("\n=== DUPLICATE RECORDS ===\n")
+duplicate_rows <- sum(duplicated(mydf))
+cat("Number of duplicate rows:", duplicate_rows, "\n")
+
+if(duplicate_rows > 0){
+  print(mydf[duplicated(mydf), ])
+}
+
+```
+
+## 1.3 Data quality analysis findings
+
+*Use this section to include any relevant code and explanations related to your findings*
+
+### ISSUE 1: Missing Data In Income Variable
+
+The first issue I observed was that there were missing values in the dataset. This was first observed raw by using View function.
+
+Then I used colSums to view the exact number of the missing values in mydf. 
+```{r}
+missing_counts <- colSums(is.na(mydf))
+print(missing_counts)
+```
+
+### Issue 2: Inconsistent Categorical Values in Home Type
+
+I used table function to view each categorical variables. Under home_type, I noticed due to some typos, same variables are considered as two different variables such as "Detached" and "detached".
+
+```{r}
+table(mydf$home_type, useNA = "always")
+```
+
+### ISSUE 3: Negative and out-of-range energy consumption values
+
+The third issue I observed was that energy consumption has a some out of range values. I have used the summary function to see the minimum and maximum values of the numeric variables using the array that I have already created.
+
+```{r}
+summary(mydf[, numeric_vars])
+```
+
+For a better proof of my observation I have used the sum function to get the total count of the out of range values.
+
+```{r}
+out_of_range_concern <- sum(mydf$environmental_concern_score < 1 | mydf$environmental_concern_score > 10, na.rm = TRUE)
+```
+
+## 1.4 Data cleaning
+
+*Use this section to include any relevant code and explanations related to how you addressed the issues found*
+
+###Addressing Issue 1 - Missing Data
+
+```{r}
+cat("Original missing income values:", sum(is.na(mydf$income)), "\n\n")
+
+#Chosen Approach: Median Imputation
+cat("Approach: Median Imputation\n")
+median_income <- median(mydf$income, na.rm = TRUE)
+cat("Median value:", round(median_income, 2), "\n")
+
+#Before imputation - histogram
+hist(mydf$income, main = "Income Distribution - Before Imputation",
+     xlab = "Income", col = "lightblue", breaks = 20)
+
+#Applying imputation
+mydf$income[is.na(mydf$income)] <- median_income
+
+#Verify
+cat("Missing after imputation:", sum(is.na(mydf$income)), "\n\n")
+
+#After imputation - visualize
+hist(mydf$income, main = "Income Distribution - After Imputation",
+     xlab = "Income", col = "lightgreen", breaks = 20)
+```
+
+###Addressing Issue 2 - Inconsistent Home_Type Categories
+
+```{r}
+#original issue
+cat("Original home_type categories:\n")
+print(table(mydf$home_type))
+
+#chosen approach
+cat("\nApproach: Recode to standardize categories\n\n")
+
+#Apply corrections
+mydf$home_type <- as.character(mydf$home_type)
+mydf$home_type[mydf$home_type == "detatched"] <- "Detached"
+mydf$home_type[mydf$home_type == "flat"] <- "Flat"
+mydf$home_type[mydf$home_type == "semi-detached"] <- "Semi-detached"
+mydf$home_type[mydf$home_type == "Terrrace"] <- "Terraced"
+
+#Verify correction
+cat("Corrected home_type categories:\n")
+print(table(mydf$home_type))
+```
+
+###Addressing Issue 3
+
+```{r}
+#problematic values
+cat("Values outside the expected range (1000-9000):\n")
+out_of_range <- mydf[mydf$annual_energy_consumption < 1000 | mydf$annual_energy_consumption > 9000, ]
+
+print(out_of_range[, c("household_size", "annual_energy_consumption", "carbon_footprint")])
+cat("\n")
+
+# chosen approach: boundary capping
+
+# visualisation before cleaning
+hist(mydf$annual_energy_consumption,
+     main = "Energy Consumption - Before Cleaning",
+     xlab = "Annual Energy Consumption(kWh)",
+     col = "lightblue", breaks = 20,
+     xlim = c(-1000, 10000))
+abline(v = c(1000,9000), col = "red", lwd=2, lty=2)
+
+
+#Apply capping
+mydf$annual_energy_consumption[mydf$annual_energy_consumption < 1000] <- 1000
+mydf$annual_energy_consumption[mydf$annual_energy_consumption > 9000] <- 9000
+
+#Verify
+cat("After capping:\n")
+cat("Range:", min(mydf$annual_energy_consumption), "to",
+    max(mydf$annual_energy_consumption), "\n")
+cat("Values outside 1000-9000:",
+    sum(mydf$annual_energy_consumption < 1000 | mydf$annual_energy_consumption > 9000), "\n\n")
+
+#Visualization after capping
+hist(mydf$annual_energy_consumption,
+     main = "Energy Consumption - After Capping",
+     xlab = "Annual Energy Consumption (kWh)",
+     col = "lightgreen", breaks = 20,
+     xlim = c(0,10000))
+abline(v = c(1000-9000))
+
+
+```
+
+# 2. Exploratory Data Analysis (EDA)
+
+*Use this section for EDA related additional code*
+
+```{r}
+#convert to factor
+str(mydf)
+ #categoricals to factors
+mydf$recycles_regularly <- factor(mydf$recycles_regularly,
+                                  levels = c(0,1),
+                                  labels = c("No", "Yes"))
+
+mydf$uses_public_transport <- factor(mydf$uses_public_transport)
+                                     
+
+mydf$diet_type <- factor(mydf$diet_type)
+mydf$home_type <- factor(mydf$home_type)
+
+mydf$recycles_regularly_question <- factor(mydf$recycles_regularly_question)
+
+str(mydf)
+```
+
+```{r}
+# 1. Dependent Variables Overview
+
+#carbon footprint
+summary(mydf$carbon_footprint)
+hist(mydf$carbon_footprint, main = "Carbon Footprint Distribution",
+     col = "lightblue", breaks = 30)
+
+# Distributions of other numeric variables
+par(mfrow = c(2, 3))
+hist(mydf$annual_energy_consumption, main = "Energy Consumption", 
+     col = "lightblue", breaks = 20)
+hist(mydf$household_size, main = "Household Size", 
+     col = "lightgreen", breaks = 20)
+hist(mydf$income, main = "Income", 
+     col = "lightyellow", breaks = 20)
+hist(mydf$environmental_concern_score, main = "Environmental Concern", 
+     col = "lightcoral", breaks = 10)
+hist(mydf$number_adults, main = "Number of Adults", 
+     col = "lightpink", breaks = 20)
+par(mfrow = c(1, 1))
+
+#recycling
+table(mydf$recycles_regularly)
+prop.table(table(mydf$recycles_regularly)) * 100
+
+```
+
+```{r}
+# 2. Correlation Analysis (Numeric Predictors)
+
+# correlation matrix
+cor_matrix <- cor(mydf[numeric_vars], use = "complete.obs")
+print(round(cor_matrix, 3))
+
+# Visualize
+corrplot(cor_matrix, method = "color", type = "upper",
+         addCoef.col = "black", number.cex = 0.7,
+         tl.col = "black", tl.srt = 45,
+         title = "Correlation Matrix", mar = c(0,0,2,0))
+# Identify top correlations with carbon footprint
+cor_carbon <- cor_matrix[, "carbon_footprint"]
+cor_carbon <- cor_carbon[names(cor_carbon) != "carbon_footprint"]
+
+cor_summary <- data.frame(
+  Variable = names(cor_carbon),
+  Correlation = round(cor_carbon, 3),
+  Strength = ifelse(abs(cor_carbon) >= 0.7, "Strong",
+                    ifelse(abs(cor_carbon) >= 0.4, "Moderate", "Weak"))
+)
+
+cor_summary <- cor_summary[order(abs(cor_summary$Correlation), decreasing = TRUE), ]
+
+print(cor_summary)
+```
+
+```{r}
+#scatterplot
+p1 <- ggplot(data = mydf, aes(x=annual_energy_consumption, y=carbon_footprint)) +
+      geom_point(shape = 1, size = 2) +
+      scale_colour_gradient(low = "blue", high = "red") +
+      stat_smooth(method="lm", se=TRUE) +    
+      ggtitle("Annual Energy Consumption vs Carbon Footprint") +
+      xlab("Annual Energy consumption") + 
+      ylab("Carbon Footprint")
+p1
+
+p2 <- ggplot(data = mydf, aes(x=income, y=carbon_footprint)) +
+      geom_point(shape = 1, size = 2) +
+      scale_colour_gradient(low = "blue", high = "red") +
+      stat_smooth(method="lm", se=TRUE) +    
+      ggtitle("Income vs Carbon Footprint") +
+      xlab("Income") + 
+      ylab("Carbon Footprint")
+p2
+
+p3 <- ggplot(data = mydf, aes(x=number_adults, y=carbon_footprint)) +
+      geom_point(shape = 1, size = 2) +
+      scale_colour_gradient(low = "blue", high = "red") +
+      stat_smooth(method="lm", se=TRUE) +    
+      ggtitle("Number of Adults vs Carbon Footprint") +
+      xlab("Number of Adults") + 
+      ylab("Carbon Footprint")
+p3
+
+p4 <- ggplot(data = mydf, aes(x=household_size, y=carbon_footprint)) +
+      geom_point(shape = 1, size = 2) +
+      scale_colour_gradient(low = "blue", high = "red") +
+      stat_smooth(method="lm", se=TRUE) +    
+      ggtitle("Household Size vs Carbon Footprint") +
+      xlab("Household Size") + 
+      ylab("Carbon Footprint")
+p4
+
+```
+
+```{r}
+# 3. Categorical Predictors vs carbon_footprint
+
+#summary statistics by category
+diet_summary <- aggregate(carbon_footprint ~ diet_type, data = mydf,
+                  function(x) c(mean(x), SD = sd(x)))
+print.data.frame(diet_summary)
+
+homeType_summary <- aggregate(carbon_footprint ~ home_type, data = mydf,
+                  function(x) c(mean(x), SD = sd(x)))
+print.data.frame(homeType_summary)
+
+# boxplots
+ggplot(mydf, aes(diet_type, carbon_footprint)) +
+  geom_boxplot(fill = "lightblue") +
+  ggtitle("Carbon by Diet") +
+  theme_minimal() + theme(axis.text.x = element_text(angle = 90))
+
+ggplot(mydf, aes(home_type, carbon_footprint)) + 
+  geom_boxplot(fill = "lightgreen") +
+  ggtitle("Carbon by Home") +
+  theme_minimal() + theme(axis.text.x = element_text(angle = 90))
+
+ggplot(mydf, aes(uses_public_transport, carbon_footprint)) +
+  geom_boxplot(fill = "lightyellow") +
+  ggtitle("Carbon by Transport") +
+  theme_minimal() + theme(axis.text.x = element_text(angle = 90))
+
+
+cat("\nANOVA\n")
+aov_diet <- aov(carbon_footprint ~ diet_type, data = mydf)
+summary(aov_diet)
+aov_homeType <- aov(carbon_footprint ~ home_type, data = mydf)
+summary(aov_homeType)
+aov_transport <- aov(carbon_footprint ~ uses_public_transport, data = mydf)
+summary(aov_transport)
+
+```
+
+```{r}
+# 4. Predictors for recycling behaviour
+#Categorical associations
+recycle_diet <- table(mydf$diet_type, mydf$recycles_regularly)
+prop.table(recycle_diet, margin = 1) * 100
+
+recycle_transport <- table(mydf$uses_public_transport, mydf$recycles_regularly)
+prop.table(recycle_transport, margin = 1) * 100
+
+recycle_homeType <- table(mydf$home_type, mydf$recycles_regularly)
+prop.table(recycle_homeType, margin = 1) * 100
+
+# Chi-square tests
+chisq.test(mydf$diet_type, mydf$recycles_regularly)
+chisq.test(mydf$uses_public_transport, mydf$recycles_regularly)
+
+#Numeric variables by recycling
+ggplot(mydf, aes(x = recycles_regularly,
+                 y = annual_energy_consumption)) +
+  geom_boxplot(fill = c("coral", "lightgreen")) +
+  labs(
+    title = "Energy Consumption by Recycling Behaviour",
+    x = "Recycles Regularly",
+    y = "Annual Energy Consumption"
+  ) + 
+  scale_x_discrete(labels = c("No", "Yes")) + theme_minimal()
+
+ggplot(mydf, aes(x = recycles_regularly,
+                 y = environmental_concern_score)) +
+  geom_boxplot(fill = c("coral", "lightgreen")) +
+  labs(
+    title = "Environmental Concern Score by Recycling Behaviour",
+    x = "Recycles Regularly",
+    y = "Environmental Concern Score"
+  ) +
+  scale_x_discrete(labels = c("No", "Yes")) + theme_minimal()
+
+
+ggplot(mydf, aes(x = recycles_regularly,
+                 y = income)) +
+  geom_boxplot(fill = c("coral", "lightgreen")) +
+  labs(
+    title = "Income by Recycling Behaviour",
+    x = "Recycles Regularly",
+    y = "Income"
+  ) + 
+  scale_x_discrete(labels = c("No", "Yes")) + theme_minimal()
+  
+
+#T-tests for key variables
+t.test(environmental_concern_score ~ recycles_regularly, data = mydf)
+t.test(annual_energy_consumption ~ recycles_regularly, data = mydf)
+t.test(income ~ recycles_regularly, data = mydf)
+```
+
+# 3. Modelling
+
+*Include any code and explanations that illustrate and support the steps you took in converging from the starting model to the model you propose in the submission*
+
+```{r}
+cat("Model 1: Baseline(Energy Only)\n")
+model1 <- lm(carbon_footprint ~ annual_energy_consumption, data = mydf)
+summary(model1)
+
+cat("\nModel 1 Metrics:\n")
+cat("Adj R²:", round(summary(model1)$adj.r.squared, 4), "\n")
+cat("AIC:", round(AIC(model1), 2), "\n")
+cat("RMSE:", round(sqrt(mean(residuals(model1)^2)), 2), "\n\n")
+```
+
+```{r}
+cat("\nModel 2: Add Household Size\n")
+model2 <- lm(carbon_footprint ~ annual_energy_consumption + household_size, data = mydf)
+
+summary(model2)
+
+cat("\nModel 2 Metrics:\n")
+cat("Adj R²:", round(summary(model2)$adj.r.squared, 4), "\n")
+cat("AIC:", round(AIC(model2), 2), "\n\n")
+
+#comparison with Model 1
+anova(model1, model2)
+```
+
+```{r}
+# model 3: add income
+cat("\nModel 3: Add Income\n")
+model3 <- lm(carbon_footprint ~ annual_energy_consumption + household_size + income, data = mydf)
+summary(model3)
+
+cat("\nModel 3 Metrics:\n")
+cat("Adj R²:", round(summary(model3)$adj.r.squared, 4), "\n")
+cat("AIC:", round(AIC(model3), 2), "\n")
+
+cat("\nVIF Check:\n")
+print(vif(model3))
+cat("\n")
+```
+
+```{r}
+# model 4: full model with all selected predictors?
+cat("Model 4: Full Model (All Predictors)")
+model4 <- lm(carbon_footprint ~ annual_energy_consumption + household_size + income + diet_type + uses_public_transport + home_type, data = mydf)
+summary(model4)
+
+cat("\nModel 4 Metrics:\n")
+cat("Adj R²:", round(summary(model4)$adj.r.squared, 4), "\n")
+cat("AIC:", round(AIC(model4), 2), "\n\n")
+
+```
+
+```{r}
+# backward elimination
+cat("Model 5: Backward Elimination")
+model5 <- stepAIC(model4, direction = "backward", trace = TRUE)
+
+summary(model5)
+
+cat("\nModel 5 Metrics:\n")
+cat("Adj R²:", round(summary(model5)$adj.r.squared, 4), "\n")
+cat("AIC:", round(AIC(model5), 2), "\n")
+cat("RMSE:", round(sqrt(mean(residuals(model5)^2)), 2), "\n\n")
+```
+
+```{r}
+# MODEL 6: Test interaction (BEST MODEL!)
+cat("--- Model 6: Interaction Term ---\n")
+model6 <- lm(carbon_footprint ~ annual_energy_consumption * household_size + income, data = mydf)
+
+summary(model6)
+
+cat("\nModel 6 Metrics:\n")
+cat("Adj R²:", round(summary(model6)$adj.r.squared, 4), "\n")
+cat("AIC:", round(AIC(model6), 2), "\n")
+cat("RMSE:", round(sqrt(mean(residuals(model6)^2)), 2), "\n")
+
+
+cat("Interaction p-value:", 
+    round(summary(model6)$coefficients["annual_energy_consumption:household_size", 4], 6), "\n")
+
+#compare with additive model
+cat("\nComparison: Interaction vs Additive\n")
+anova(model3, model6)
+
+```
+
+```{r}
+cat("=== MODEL COMPARISON ===\n\n")
+
+comparison <- data.frame(
+  Model = c("M1: Energy only", 
+            "M2: + Household", 
+            "M3: + Income", 
+            "M4: + Categoricals",
+            "M5: Backward",
+            "M6: + Interaction"),
+  
+  Adj_R2 = c(summary(model1)$adj.r.squared,
+             summary(model2)$adj.r.squared,
+             summary(model3)$adj.r.squared,
+             summary(model4)$adj.r.squared,
+             summary(model5)$adj.r.squared,
+             summary(model6)$adj.r.squared),
+  
+  AIC = c(AIC(model1), AIC(model2), AIC(model3), 
+          AIC(model4), AIC(model5), AIC(model6)),
+  
+  RMSE = c(sqrt(mean(residuals(model1)^2)),
+           sqrt(mean(residuals(model2)^2)),
+           sqrt(mean(residuals(model3)^2)),
+           sqrt(mean(residuals(model4)^2)),
+           sqrt(mean(residuals(model5)^2)),
+           sqrt(mean(residuals(model6)^2)))
+)
+
+comparison$Adj_R2 <- round(comparison$Adj_R2, 4)
+comparison$AIC <- round(comparison$AIC, 2)
+comparison$RMSE <- round(comparison$RMSE, 2)
+
+print(comparison)
+```
+
+
+```{r}
+# final model diagnostics
+cat("Final Model Diagnostics\n\n")
+
+#diagnostic plots
+plot(model6)
+
+#tests
+cat("Breusch-Pagan for heteroscedasticity:",
+    print(bptest(model6)$p.value), "\n")
+
+#cat("\nVIF values:\n")
+#print(vif(model6))
+
+cat("\nVIF for predictors (ignoring interaction):\n")
+vif_predictors <- vif(model6, type = "predictor")
+print(round(vif_predictors$GVIF),2)
+
+cat("\nInfluential observations:\n")
+cooksd <- cooks.distance(model6)
+cat("Cook's D > 0.5", sum(cooksd > 0.5), "\n")
+```
+
+# 4. Modelling another dependent variable
+
+*Include any code and explanations that illustrate and support the steps you took in converging to the model you propose in the submission*
+
+```{r}
+cat("=== LOGISTIC REGRESSION: RECYCLING BEHAVIOR ===\n\n")
+
+# Check outcome balance
+cat("--- Outcome Variable Balance ---\n")
+table(mydf$recycles_regularly)
+prop.table(table(mydf$recycles_regularly)) * 100
+cat("\n")
+```
+
+```{r}
+cat("--- Model 1: Environmental Concern Only ---\n")
+logit1 <- glm(recycles_regularly ~ environmental_concern_score,
+              data = mydf, family = binomial)
+summary(logit1)
+
+cat("\nAIC:", round(AIC(logit1), 2), "\n")
+pred1 <- predict(logit1, type = "response")
+roc1 <- roc(mydf$recycles_regularly, pred1, quiet = TRUE)
+cat("AUC:", round(auc(roc1), 3), "\n\n")
+
+```
+
+```{r}
+cat("--- Model 2: Add Public Transport ---\n")
+logit2 <- glm(recycles_regularly ~ environmental_concern_score + 
+              uses_public_transport,
+              data = mydf, family = binomial)
+summary(logit2)
+
+cat("\nAIC:", round(AIC(logit2), 2), "\n")
+pred2 <- predict(logit2, type = "response")
+roc2 <- roc(mydf$recycles_regularly, pred2, quiet = TRUE)
+cat("AUC:", round(auc(roc2), 3), "\n\n")
+```
+
+```{r}
+cat("--- Model 3: Add Income ---\n")
+logit3 <- glm(recycles_regularly ~ environmental_concern_score + 
+              uses_public_transport + income,
+              data = mydf, family = binomial)
+summary(logit3)
+
+cat("\nAIC:", round(AIC(logit3), 2), "\n")
+pred3 <- predict(logit3, type = "response")
+roc3 <- roc(mydf$recycles_regularly, pred3, quiet = TRUE)
+cat("AUC:", round(auc(roc3), 3), "\n")
+
+cat("\nVIF:\n")
+print(vif(logit3))
+cat("\n")
+```
+
+```{r}
+cat("--- Model 4: Full Model ---\n")
+logit4 <- glm(recycles_regularly ~ environmental_concern_score + 
+              uses_public_transport + income + household_size +
+              annual_energy_consumption + diet_type + home_type,
+              data = mydf, family = binomial)
+summary(logit4)
+
+cat("\nAIC:", round(AIC(logit4), 2), "\n")
+pred4 <- predict(logit4, type = "response")
+roc4 <- roc(mydf$recycles_regularly, pred4, quiet = TRUE)
+cat("AUC:", round(auc(roc4), 3), "\n\n")
+
+```
+
+```{r}
+# MODEL 5: Backward elimination (FINAL)
+# ============================================
+
+cat("--- Model 5: Backward Elimination (FINAL) ---\n")
+logit5 <- stepAIC(logit4, direction = "backward", trace = TRUE)
+
+summary(logit5)
+
+cat("\nFinal Model Metrics:\n")
+cat("AIC:", round(AIC(logit5), 2), "\n")
+pred5 <- predict(logit5, type = "response")
+roc5 <- roc(mydf$recycles_regularly, pred5, quiet = TRUE)
+cat("AUC:", round(auc(roc5), 3), "\n")
+
+# Confusion matrix
+pred_class <- ifelse(pred5 > 0.5, 1, 0)
+conf_mat <- table(Predicted = pred_class, Actual = mydf$recycles_regularly)
+print(conf_mat)
+
+accuracy <- sum(diag(conf_mat)) / sum(conf_mat)
+cat("Accuracy:", round(accuracy * 100, 1), "%\n\n")
+```
+
+
+```{r}
+# MODEL COMPARISON
+# ============================================
+
+cat("=== MODEL COMPARISON ===\n\n")
+
+comparison <- data.frame(
+  Model = c("M1: Concern", "M2: +Transport", "M3: +Income", 
+            "M4: Full", "M5: Backward"),
+  AIC = c(AIC(logit1), AIC(logit2), AIC(logit3), AIC(logit4), AIC(logit5)),
+  AUC = c(auc(roc1), auc(roc2), auc(roc3), auc(roc4), auc(roc5))
+)
+
+comparison$AIC <- round(comparison$AIC, 2)
+comparison$AUC <- round(comparison$AUC, 3)
+
+print(comparison)
+
+cat("\nBest by AIC:", comparison$Model[which.min(comparison$AIC)], "\n")
+cat("Best by AUC:", comparison$Model[which.max(comparison$AUC)], "\n\n")
+```
+
+```{r}
+# ALTERNATIVE: Test interaction
+# ============================================
+
+cat("--- Alternative: Interaction Test ---\n")
+logit_interact <- glm(recycles_regularly ~ environmental_concern_score * income + 
+                      uses_public_transport,
+                      data = mydf, family = binomial)
+
+cat("Interaction p-value:", 
+    round(summary(logit_interact)$coefficients["environmental_concern_score:income", 4], 4), "\n")
+cat("Conclusion: Not significant - excluded\n\n")
+```
+
+```{r}
+# FINAL MODEL DIAGNOSTICS
+# ============================================
+
+cat("=== DIAGNOSTICS ===\n\n")
+
+# VIF
+cat("VIF values:\n")
+print(round(vif(logit5), 2))
+
+# Influential observations
+cooksd <- cooks.distance(logit5)
+cat("\nCook's D > 1:", sum(cooksd > 1, na.rm = TRUE), "\n")
+
+# Odds ratios and confidence intervals
+cat("\n\n=== Odds Ratios ===\n")
+odds_ratios <- exp(coef(logit5))
+print(round(odds_ratios, 3))
+
+cat("\n95% Confidence Intervals for Odds Ratios:\n")
+print(round(exp(confint(logit5)), 3))
+
+
+# ROC curve
+plot(roc5, main = "ROC Curve - Final Model", col = "blue", lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "gray")
+legend("bottomright", legend = paste("AUC =", round(auc(roc5), 3)),
+       col = "blue", lwd = 2)
+```
+
+# References
+
+*Add any references here. NB You can either do this manually or automatically with a `.bib` file (which then must be submitted along with your `.Rmd` file). See the RMarkdown [documentation](https://bookdown.org/yihui/rmarkdown-cookbook/bibliography.html) for guidance.*
